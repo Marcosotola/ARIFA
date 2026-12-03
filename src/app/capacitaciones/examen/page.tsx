@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { CheckCircle2, XCircle, GraduationCap, ArrowLeft, Lock, Award } from "lucide-react";
 import MaterialCapacitacion from "@/components/MaterialCapacitacion";
@@ -186,6 +186,8 @@ export default function ExamenCapacitacionPage() {
   const [empresaNombre, setEmpresaNombre] = useState("");
   const [personaNombre, setPersonaNombre] = useState("");
   const [temasEstado, setTemasEstado] = useState<TemaEstado[]>([]);
+  // Temas asignados que todavía no se pueden hacer (sin preguntas o desactivados), con el motivo.
+  const ultimoNoDisponibles = useRef<{ id: string; nombre: string; motivo: string }[]>([]);
 
   const [intentoId, setIntentoId] = useState("");
   const [tipoExamen, setTipoExamen] = useState<"previo" | "posterior">("previo");
@@ -253,6 +255,7 @@ export default function ExamenCapacitacionPage() {
     setPersonaEmail(data.personaEmail || "");
     setMailActivo(!!data.mailActivo);
     setTemasEstado(data.temas || []);
+    ultimoNoDisponibles.current = data.noDisponibles || [];
     return data.temas || [];
   };
 
@@ -321,9 +324,12 @@ export default function ExamenCapacitacionPage() {
     try {
       const temas = await cargarEstado();
       if (!temas) return;
+      const noDisponibles = ultimoNoDisponibles.current;
       const preset = temaPresetId ? temas.find(t => t.id === temaPresetId) : undefined;
       if (preset) { abrirTema(preset); return; }
-      if (temaPresetId) setError("Ese tema no está asignado a tu empresa. Estos son los temas que tenés asignados.");
+      const noDisp = temaPresetId ? noDisponibles.find(t => t.id === temaPresetId) : undefined;
+      if (noDisp) setError(`${noDisp.nombre ? `"${noDisp.nombre}": ` : ""}${noDisp.motivo} Avisale a ARIFA o a tu empresa.`);
+      else if (temaPresetId) setError("Ese tema no está asignado a tu empresa. Estos son los temas que tenés asignados.");
       setStep("tema");
     } catch { setError("Error de conexión. Intentá de nuevo."); }
     finally { setLoading(false); }

@@ -37,15 +37,24 @@ export async function POST(req: NextRequest) {
     const intentos = intentosSnap.docs.map(d => ({ id: d.id, ...d.data() } as IntentoExamen));
 
     const temas: any[] = [];
+    // Temas asignados que no se pueden hacer todavía: se devuelven aparte para explicar el motivo
+    // en vez de decir que "no están asignados".
+    const noDisponibles: { id: string; nombre: string; motivo: string }[] = [];
     for (const temaId of temasAsignados) {
       const temaSnap = await adminDb.collection("capacitaciones_temas").doc(temaId).get();
       if (!temaSnap.exists) continue;
       const tema = temaSnap.data()!;
-      if (tema.activo !== true) continue;
+      if (tema.activo !== true) {
+        noDisponibles.push({ id: temaId, nombre: tema.nombre || "", motivo: "Esta capacitación está desactivada por el momento." });
+        continue;
+      }
 
       const algunaPregunta = await adminDb.collection("capacitaciones_preguntas")
         .where("temaId", "==", temaId).limit(1).get();
-      if (algunaPregunta.empty) continue;
+      if (algunaPregunta.empty) {
+        noDisponibles.push({ id: temaId, nombre: tema.nombre || "", motivo: "Esta capacitación todavía no tiene las preguntas del examen cargadas." });
+        continue;
+      }
 
       const intentosDelTema = intentos.filter(i => i.temaId === temaId);
       const resultado = determinarProximoExamen(intentosDelTema);
@@ -85,6 +94,7 @@ export async function POST(req: NextRequest) {
       personaEmail: persona.email || "",
       mailActivo: emailConfigurado(),
       temas,
+      noDisponibles,
     });
   } catch (err) {
     console.error("Error en /api/capacitaciones/estado:", err);

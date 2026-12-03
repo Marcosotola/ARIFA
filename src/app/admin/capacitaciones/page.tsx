@@ -5,7 +5,7 @@ import { db, auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   collection, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  doc, query, orderBy, where, serverTimestamp, getDoc
+  doc, query, orderBy, where, serverTimestamp, getDoc, getCountFromServer
 } from "@/lib/firestore";
 import { subirArchivo, borrarArchivo } from "@/lib/offline";
 import { useViewMode } from "@/hooks/useViewMode";
@@ -128,11 +128,22 @@ export default function AdminCapacitaciones() {
   const [intentosLoading, setIntentosLoading] = useState(false);
   const [habilitarConfirm, setHabilitarConfirm] = useState<{ previoId?: string; posterior1Id?: string; posterior2Id?: string } | null>(null);
 
+  // Cantidad de preguntas por tema: un tema sin preguntas no le aparece al personal aunque esté asignado.
+  const [preguntasPorTema, setPreguntasPorTema] = useState<Record<string, number>>({});
+
   const fetchTemas = useCallback(async () => {
     setLoading(true);
     try {
       const snap = await getDocs(query(collection(db, "capacitaciones_temas"), orderBy("createdAt", "desc")));
-      setTemas(snap.docs.map(d => ({ id: d.id, ...d.data() } as CapacitacionTema)));
+      const lista = snap.docs.map(d => ({ id: d.id, ...d.data() } as CapacitacionTema));
+      setTemas(lista);
+      // El conteo necesita conexión; sin ella simplemente no se muestra el aviso.
+      Promise.all(lista.map(async t => {
+        try {
+          const c = await getCountFromServer(query(collection(db, "capacitaciones_preguntas"), where("temaId", "==", t.id)));
+          return [t.id, c.data().count] as const;
+        } catch { return null; }
+      })).then(res => setPreguntasPorTema(Object.fromEntries(res.filter((r): r is readonly [string, number] => r !== null))));
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
   }, []);
@@ -451,6 +462,7 @@ export default function AdminCapacitaciones() {
         await updateDoc(doc(db, "capacitaciones_preguntas", preguntaEditId), payload);
       } else {
         await addDoc(collection(db, "capacitaciones_preguntas"), { ...payload, createdAt: serverTimestamp() });
+        setPreguntasPorTema(prev => ({ ...prev, [preguntasTemaId]: (prev[preguntasTemaId] || 0) + 1 }));
       }
       setPreguntaModal(null);
       await onSelectTemaPreguntas(preguntasTemaId);
@@ -462,6 +474,7 @@ export default function AdminCapacitaciones() {
     try {
       await deleteDoc(doc(db, "capacitaciones_preguntas", id));
       setPreguntas(prev => prev.filter(p => p.id !== id));
+      setPreguntasPorTema(prev => prev[preguntasTemaId] ? { ...prev, [preguntasTemaId]: prev[preguntasTemaId] - 1 } : prev);
       setPreguntaDeleteConfirm(null);
       showToast("Pregunta eliminada", "success");
     } catch { showToast("Error al eliminar. Intentá de nuevo.", "error"); }
@@ -794,7 +807,12 @@ export default function AdminCapacitaciones() {
                           <input type="checkbox" checked={temasAsignadosDraft.includes(t.id)}
                             onChange={() => setTemasAsignadosDraft(prev => prev.includes(t.id) ? prev.filter(id => id !== t.id) : [...prev, t.id])}
                             style={{ width: "16px", height: "16px" }} />
-                          <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{t.nombre}</span>
+                          <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+                            {t.nombre}
+                            {preguntasPorTema[t.id] === 0 && (
+                              <span style={{ display: "block", fontSize: "0.7rem", fontWeight: 700, color: "#dc2626" }}>Sin preguntas: el personal no lo va a ver</span>
+                            )}
+                          </span>
                         </label>
                       ))}
                       {temas.filter(t => t.activo).length === 0 && (
