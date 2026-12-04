@@ -15,7 +15,7 @@ import { GraduationCap, Plus, Pencil, Trash2, Users, HelpCircle, Check, Clipboar
 import {
   detectarTipoArchivo, TIPO_META, DEFAULT_PUNTAJE_MINIMO, DEFAULT_CANTIDAD_PREGUNTAS_EXAMEN, crearOpcionVacia,
   type ArchivoTema, type CapacitacionTema, type PersonalCapacitacion, type OpcionPregunta, type PreguntaCapacitacion,
-  type IntentoExamen
+  type IntentoExamen, type InstructorId, type CertificadoTemaConfig, FIRMANTES, formatNumeroCertificado
 } from "@/lib/capacitaciones";
 
 const SITE_URL = "https://arifa.com.ar";
@@ -35,8 +35,21 @@ const labelSt: React.CSSProperties = {
   textTransform: "uppercase" as const, letterSpacing: "0.4px", marginBottom: "5px", color: "#666",
 };
 
-const EMPTY_FORM = { nombre: "", descripcion: "", activo: true };
-const EMPTY_PERSONAL_FORM = { nombre: "", apellido: "", dni: "", email: "", sedeId: "", activo: true };
+const EMPTY_CERT_FORM = {
+  prefijo: "", titulo: "", rolParticipante: "", contenidos: "", cargaHoraria: "",
+  modalidad: "virtual" as "virtual" | "presencial", lugar: "", instructores: ["facundo"] as InstructorId[],
+  normativa: "", aclaracion: "",
+  /** Próximo número a emitir este año ("" = no se toca el contador). */
+  proximoNumero: "",
+};
+const EMPTY_FORM = { nombre: "", descripcion: "", activo: true, cert: { ...EMPTY_CERT_FORM } };
+const EMPTY_PERSONAL_FORM = { nombre: "", apellido: "", dni: "", email: "", sedeId: "", datoCertificado: "", activo: true };
+
+/** Próximo número de certificado del tema para el año en curso. */
+function proximoNumeroTema(t?: CapacitacionTema) {
+  const anio = new Date().getFullYear();
+  return t?.numeracionCertificado?.anio === anio ? (t.numeracionCertificado.ultimo || 0) + 1 : 1;
+}
 const EMPTY_PREGUNTA_FORM = { enunciado: "", opciones: [crearOpcionVacia(), crearOpcionVacia()], respuestaCorrectaId: "", puntaje: 1 };
 
 function tiposResumen(archivos: ArchivoTema[]): string {
@@ -176,7 +189,7 @@ export default function AdminCapacitaciones() {
 
   // ─── Materiales ─────────────────────────────────────────────────────────
   const openCreate = () => {
-    setForm({ ...EMPTY_FORM });
+    setForm({ ...EMPTY_FORM, cert: { ...EMPTY_CERT_FORM, proximoNumero: "1" } });
     setEditId(null);
     setKeptFiles([]);
     setPendingFiles([]);
@@ -184,12 +197,25 @@ export default function AdminCapacitaciones() {
   };
 
   const openEdit = (t: CapacitacionTema) => {
-    setForm({ nombre: t.nombre, descripcion: t.descripcion, activo: t.activo });
+    const c = t.certificado || {};
+    setForm({
+      nombre: t.nombre, descripcion: t.descripcion, activo: t.activo,
+      cert: {
+        prefijo: c.prefijo || "", titulo: c.titulo || "", rolParticipante: c.rolParticipante || "",
+        contenidos: c.contenidos || "", cargaHoraria: c.cargaHoraria || "",
+        modalidad: c.modalidad || "virtual", lugar: c.lugar || "",
+        instructores: c.instructores?.length ? c.instructores : ["facundo"],
+        normativa: c.normativa || "", aclaracion: c.aclaracion || "",
+        proximoNumero: String(proximoNumeroTema(t)),
+      },
+    });
     setEditId(t.id);
     setKeptFiles(t.archivos || []);
     setPendingFiles([]);
     setModal("edit");
   };
+
+  const setCert = (cambios: Partial<typeof EMPTY_CERT_FORM>) => setForm(f => ({ ...f, cert: { ...f.cert, ...cambios } }));
 
   const handleFilesSelected = (files: File[]) => {
     const mapped: PendingFile[] = files.map(file => {
@@ -213,16 +239,35 @@ export default function AdminCapacitaciones() {
       }
       const archivosFinal = [...keptFiles, ...nuevos];
 
+      const { proximoNumero, ...certForm } = form.cert;
+      const certificado: CertificadoTemaConfig = {
+        prefijo: certForm.prefijo.trim().toUpperCase(),
+        titulo: certForm.titulo.trim(),
+        rolParticipante: certForm.rolParticipante.trim(),
+        contenidos: certForm.contenidos.trim(),
+        cargaHoraria: certForm.cargaHoraria.trim(),
+        modalidad: certForm.modalidad,
+        lugar: certForm.lugar.trim(),
+        instructores: certForm.instructores.length ? certForm.instructores : ["facundo"],
+        normativa: certForm.normativa.trim(),
+        aclaracion: certForm.aclaracion.trim(),
+      };
+      // El contador solo se toca si cambiaron el próximo número a mano.
+      const original = editId ? temas.find(t => t.id === editId) : undefined;
+      const proximo = parseInt(proximoNumero, 10);
+      const cambioNumeracion = proximo >= 1 && proximo !== proximoNumeroTema(original);
+
       const payload = {
         nombre: form.nombre.trim(),
         descripcion: form.descripcion.trim(),
         activo: form.activo,
         archivos: archivosFinal,
+        certificado,
+        ...(cambioNumeracion ? { numeracionCertificado: { anio: new Date().getFullYear(), ultimo: proximo - 1 } } : {}),
         updatedAt: serverTimestamp(),
       };
 
       if (editId) {
-        const original = temas.find(t => t.id === editId);
         const removidos = (original?.archivos || []).filter(f => !keptFiles.some(k => k.url === f.url));
         for (const f of removidos) {
           try { await borrarArchivo(f.url); } catch (err) { console.warn("Error borrando de storage", err); }
@@ -344,7 +389,7 @@ export default function AdminCapacitaciones() {
   };
 
   const openEditPersonal = (p: PersonalCapacitacion) => {
-    setPersonalForm({ nombre: p.nombre, apellido: p.apellido, dni: p.dni, email: p.email || "", sedeId: p.sedeId || "", activo: p.activo });
+    setPersonalForm({ nombre: p.nombre, apellido: p.apellido, dni: p.dni, email: p.email || "", sedeId: p.sedeId || "", datoCertificado: p.datoCertificado || "", activo: p.activo });
     setPersonalEditId(p.id);
     setPersonalModal("edit");
   };
@@ -366,6 +411,7 @@ export default function AdminCapacitaciones() {
         email: personalForm.email.trim(),
         sedeId: personalForm.sedeId || "",
         sedeNombre: sede?.nombre || "",
+        datoCertificado: personalForm.datoCertificado.trim(),
         activo: personalForm.activo,
         updatedAt: serverTimestamp(),
       };
@@ -567,25 +613,44 @@ export default function AdminCapacitaciones() {
   })();
 
   const [descargandoCert, setDescargandoCert] = useState("");
+  // Mismos datos que el link público (los arma el servidor), así el número y los textos son siempre iguales.
   const descargarCertificado = async (f: FilaResultado) => {
     const aprobado = [f.posterior1, f.posterior2].find(i => i?.aprobado);
-    const persona = resultadosPersonal[f.personalId];
-    if (!aprobado || !persona) return;
+    if (!aprobado) return;
     setDescargandoCert(aprobado.id);
     try {
+      const res = await fetch(`/api/capacitaciones/certificado?codigo=${encodeURIComponent(aprobado.id)}`);
+      const data = await res.json();
+      if (!data.certificado) throw new Error(data.error);
       const { generateCertificadoCapacitacionPDF } = await import("@/lib/pdfGenerator");
-      const emp = resultadosEmpresa || {};
-      await generateCertificadoCapacitacionPDF({
-        codigo: aprobado.id,
-        nombre: persona.nombre, apellido: persona.apellido, dni: persona.dni,
-        empresa: emp.empresa || `${emp.nombre || ""} ${emp.apellido || ""}`.trim(),
-        sede: persona.sedeNombre || "",
-        tema: f.temaNombre,
-        fecha: (aprobado.finalizadoEn?.seconds ? new Date(aprobado.finalizadoEn.seconds * 1000) : new Date()).toISOString(),
-        porcentaje: aprobado.porcentaje ?? 0,
-      });
+      await generateCertificadoCapacitacionPDF(data.certificado);
+      // Si recién se le asignó número, que se vea en la tabla.
+      if (data.certificado.numero !== aprobado.certificadoNumero) {
+        setIntentos(prev => prev.map(i => i.id === aprobado.id ? { ...i, certificadoNumero: data.certificado.numero } : i));
+      }
     } catch (e) { console.error(e); showToast("No se pudo generar el certificado.", "error"); }
     finally { setDescargandoCert(""); }
+  };
+
+  // Corrección a mano del número de un certificado ya emitido.
+  const [numeroEdit, setNumeroEdit] = useState<{ intentoId: string; valor: string } | null>(null);
+  const [guardandoNumero, setGuardandoNumero] = useState(false);
+  const guardarNumeroCertificado = async () => {
+    if (!numeroEdit) return;
+    const valor = numeroEdit.valor.trim().toUpperCase();
+    if (!valor) { showToast("Escribí el número.", "error"); return; }
+    setGuardandoNumero(true);
+    try {
+      const repetido = await getDocs(query(collection(db, "capacitaciones_intentos"), where("certificadoNumero", "==", valor)));
+      if (repetido.docs.some(d => d.id !== numeroEdit.intentoId)) {
+        showToast(`El ${valor} ya lo tiene otro certificado.`, "error"); return;
+      }
+      await updateDoc(doc(db, "capacitaciones_intentos", numeroEdit.intentoId), { certificadoNumero: valor });
+      setIntentos(prev => prev.map(i => i.id === numeroEdit.intentoId ? { ...i, certificadoNumero: valor } : i));
+      setNumeroEdit(null);
+      showToast("Número actualizado", "success");
+    } catch { showToast("Error al guardar. Intentá de nuevo.", "error"); }
+    finally { setGuardandoNumero(false); }
   };
 
   const handleHabilitarRecapacitacion = async () => {
@@ -1070,12 +1135,28 @@ export default function AdminCapacitaciones() {
                             </span>
                           </td>
                           <td style={{ padding: "13px 16px", whiteSpace: "nowrap" }}>
-                            {f.estadoFinal === "aprobado" && (
-                              <button onClick={() => descargarCertificado(f)} disabled={!!descargandoCert}
-                                className="btn-blue" style={{ padding: "6px 12px", fontSize: "0.75rem" }}>
-                                {descargandoCert && descargandoCert === [f.posterior1, f.posterior2].find(i => i?.aprobado)?.id ? "Generando..." : "Certificado"}
-                              </button>
-                            )}
+                            {f.estadoFinal === "aprobado" && (() => {
+                              const aprobado = [f.posterior1, f.posterior2].find(i => i?.aprobado)!;
+                              return (
+                                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                  <button onClick={() => descargarCertificado(f)} disabled={!!descargandoCert}
+                                    className="btn-blue" style={{ padding: "6px 12px", fontSize: "0.75rem" }}>
+                                    {descargandoCert === aprobado.id ? "Generando..." : "Certificado"}
+                                  </button>
+                                  <span style={{ fontSize: "0.72rem", fontWeight: 700, color: aprobado.certificadoNumero ? "var(--primary-blue)" : "#aaa" }}
+                                    title={aprobado.certificadoNumero ? "" : "Se le asigna número la primera vez que se descarga"}>
+                                    {aprobado.certificadoNumero || "Sin N°"}
+                                  </span>
+                                  {canManage && (
+                                    <button type="button" title="Cambiar número"
+                                      onClick={() => setNumeroEdit({ intentoId: aprobado.id, valor: aprobado.certificadoNumero || "" })}
+                                      style={{ background: "none", border: "none", cursor: "pointer", color: "#888", padding: "2px" }}>
+                                      <Pencil size={13} />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             {canManage && f.estadoFinal === "requiere_recapacitacion" && (
                               <button
                                 onClick={() => setHabilitarConfirm({ previoId: f.previo?.id, posterior1Id: f.posterior1?.id, posterior2Id: f.posterior2?.id })}
@@ -1096,6 +1177,24 @@ export default function AdminCapacitaciones() {
               <div style={{ textAlign: "center", padding: "60px", color: "#bbb" }}>Buscá una empresa para ver sus resultados de examen.</div>
             )
           )}
+        </div>
+      )}
+
+      {numeroEdit && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1100, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }}>
+          <div style={{ background: "#fff", borderRadius: "12px", padding: "28px", maxWidth: "380px", width: "100%" }}>
+            <h3 style={{ fontWeight: 800, color: "var(--primary-blue)", marginBottom: "6px" }}>Número del certificado</h3>
+            <p style={{ color: "var(--text-muted)", fontSize: "0.82rem", marginBottom: "16px" }}>
+              Cambia solo este certificado. La numeración automática sigue igual (se ajusta en el tema, en &quot;Datos del certificado&quot;).
+            </p>
+            <input style={inputSt} value={numeroEdit.valor} autoFocus placeholder="Ej: MD-2026-0006"
+              onChange={e => setNumeroEdit(n => n ? { ...n, valor: e.target.value } : n)}
+              onKeyDown={e => { if (e.key === "Enter") guardarNumeroCertificado(); }} />
+            <div style={{ display: "flex", gap: "12px", marginTop: "18px" }}>
+              <button onClick={() => setNumeroEdit(null)} style={{ flex: 1, padding: "12px", borderRadius: "8px", border: "1px solid #ddd", background: "#f8f9fa", cursor: "pointer", fontWeight: 600 }}>Cancelar</button>
+              <button onClick={guardarNumeroCertificado} disabled={guardandoNumero} className="btn-red" style={{ flex: 1 }}>{guardandoNumero ? "Guardando..." : "Guardar"}</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1173,6 +1272,102 @@ export default function AdminCapacitaciones() {
                 </div>
               </div>
 
+              <details style={{ border: "1px solid #e5e7eb", borderRadius: "10px", padding: "14px 16px", background: "#fafbfc" }}>
+                <summary style={{ cursor: "pointer", fontWeight: 800, color: "var(--primary-blue)", fontSize: "0.92rem" }}>
+                  Datos del certificado
+                  <span style={{ display: "block", fontWeight: 500, fontSize: "0.75rem", color: "#888", marginTop: "2px" }}>
+                    Lo que no completes no aparece en el certificado.
+                  </span>
+                </summary>
+                <div style={{ display: "flex", flexDirection: "column", gap: "14px", marginTop: "16px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div>
+                      <label style={labelSt}>Prefijo del número</label>
+                      <input style={inputSt} value={form.cert.prefijo} maxLength={6} placeholder="Ej: MD"
+                        onChange={e => setCert({ prefijo: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })} />
+                    </div>
+                    <div>
+                      <label style={labelSt}>Próximo número</label>
+                      <input style={inputSt} type="number" min={1} value={form.cert.proximoNumero}
+                        onChange={e => setCert({ proximoNumero: e.target.value })} />
+                    </div>
+                  </div>
+                  <p style={{ fontSize: "0.75rem", color: "#888", marginTop: "-6px" }}>
+                    El próximo aprobado recibe el <b>{formatNumeroCertificado(form.cert.prefijo, new Date().getFullYear(), parseInt(form.cert.proximoNumero, 10) || 1)}</b>.
+                    Se numera solo y vuelve a 1 cada año.
+                  </p>
+                  <div>
+                    <label style={labelSt}>Título en el certificado</label>
+                    <input style={inputSt} value={form.cert.titulo} placeholder={form.nombre || "Si queda vacío, va el nombre del tema"}
+                      onChange={e => setCert({ titulo: e.target.value })} />
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div>
+                      <label style={labelSt}>Cómo se nombra al participante</label>
+                      <input style={inputSt} value={form.cert.rolParticipante} placeholder="Ej: conductor/a"
+                        onChange={e => setCert({ rolParticipante: e.target.value })} />
+                    </div>
+                    <div>
+                      <label style={labelSt}>Carga horaria</label>
+                      <input style={inputSt} value={form.cert.cargaHoraria} placeholder="Ej: 75 minutos"
+                        onChange={e => setCert({ cargaHoraria: e.target.value })} />
+                    </div>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div>
+                      <label style={labelSt}>Modalidad</label>
+                      <select style={{ ...inputSt, background: "#fff" }} value={form.cert.modalidad}
+                        onChange={e => setCert({ modalidad: e.target.value as "virtual" | "presencial" })}>
+                        <option value="virtual">Virtual</option>
+                        <option value="presencial">Presencial</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={labelSt}>Lugar</label>
+                      <input style={inputSt} value={form.cert.lugar} placeholder="Ej: Córdoba"
+                        onChange={e => setCert({ lugar: e.target.value })} />
+                    </div>
+                  </div>
+                  <div>
+                    <label style={labelSt}>Instructor a cargo</label>
+                    <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
+                      {(Object.keys(FIRMANTES) as InstructorId[]).map(id => (
+                        <label key={id} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.88rem", fontWeight: 600, cursor: "pointer" }}>
+                          <input type="checkbox" style={{ width: "16px", height: "16px" }}
+                            checked={form.cert.instructores.includes(id)}
+                            onChange={() => {
+                              const sel = form.cert.instructores.includes(id) ? form.cert.instructores.filter(x => x !== id) : [...form.cert.instructores, id];
+                              if (sel.length) setCert({ instructores: sel });
+                            }} />
+                          {FIRMANTES[id].nombre}
+                        </label>
+                      ))}
+                    </div>
+                    <p style={{ fontSize: "0.75rem", color: "#888", marginTop: "6px" }}>
+                      {form.cert.instructores.length > 1
+                        ? "Con los dos: van las dos firmas de licenciado como instructores."
+                        : `Firma ${FIRMANTES[form.cert.instructores[0]]?.nombre} como instructor y ${FIRMANTES[form.cert.instructores[0] === "facundo" ? "ariel" : "facundo"].nombre} como socio gerente por ARIFA.`}
+                    </p>
+                  </div>
+                  <div>
+                    <label style={labelSt}>Contenidos</label>
+                    <textarea style={{ ...inputSt, height: "80px", resize: "vertical" }} value={form.cert.contenidos}
+                      placeholder="Ej: normativa vial · puntos ciegos · fatiga y distracciones…"
+                      onChange={e => setCert({ contenidos: e.target.value })} />
+                  </div>
+                  <div>
+                    <label style={labelSt}>Normativa (pie, a la izquierda)</label>
+                    <input style={inputSt} value={form.cert.normativa} placeholder="Ej: Ley 24.449 · Manuales de Buenas Prácticas SRT · ISO 45001 · ISO 39001"
+                      onChange={e => setCert({ normativa: e.target.value })} />
+                  </div>
+                  <div>
+                    <label style={labelSt}>Aclaración (pie, a la derecha)</label>
+                    <input style={inputSt} value={form.cert.aclaracion} placeholder="Ej: Acredita asistencia a una capacitación; no reemplaza la licencia de conducir habilitante."
+                      onChange={e => setCert({ aclaracion: e.target.value })} />
+                  </div>
+                </div>
+              </details>
+
               <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer", fontSize: "0.9rem", fontWeight: 600 }}>
                 <input type="checkbox" checked={form.activo} onChange={e => setForm(f => ({ ...f, activo: e.target.checked }))} style={{ width: "18px", height: "18px" }} />
                 Tema visible públicamente
@@ -1227,6 +1422,12 @@ export default function AdminCapacitaciones() {
               <div>
                 <label style={labelSt}>Email (opcional)</label>
                 <input style={inputSt} type="email" value={personalForm.email} onChange={e => setPersonalForm(f => ({ ...f, email: e.target.value }))} />
+              </div>
+              <div>
+                <label style={labelSt}>Dato para el certificado (opcional)</label>
+                <input style={inputSt} value={personalForm.datoCertificado} placeholder="Ej: Licencia clase A1.2 · C3 · E1"
+                  onChange={e => setPersonalForm(f => ({ ...f, datoCertificado: e.target.value }))} />
+                <p style={{ fontSize: "0.72rem", color: "#999", marginTop: "4px" }}>Se imprime en el certificado al lado del DNI.</p>
               </div>
               {(empresaSeleccionada?.sedes || []).length > 0 && (
                 <div>

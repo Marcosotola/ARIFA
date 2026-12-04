@@ -17,32 +17,75 @@ export interface CapacitacionTema {
   archivos: ArchivoTema[];
   puntajeMinimo?: number;
   cantidadPreguntasExamen?: number;
+  /** Textos que se imprimen en el certificado de este tema. Todo opcional. */
+  certificado?: CertificadoTemaConfig;
+  /** Último número de certificado emitido en el año (lo actualiza el servidor; se puede corregir a mano). */
+  numeracionCertificado?: { anio: number; ultimo: number };
   createdAt?: any;
   updatedAt?: any;
 }
 
 export const DEFAULT_PUNTAJE_MINIMO = 70;
 
-// Quien firma los certificados de aprobación de capacitación.
-// La firma es una imagen PNG con fondo transparente; si el archivo no está, el certificado sale sin imagen (solo la línea).
-export const FIRMANTE_CERTIFICADO_CAPACITACION = {
-  firma: "/firmas/facundo-pedraza.png",
-  nombre: "Lic. Facundo Germán Pedraza",
-  titulo: "Lic. en Higiene y Seguridad Laboral",
-  matricula: "",
+export type InstructorId = "facundo" | "ariel";
+
+/**
+ * Firmas de los socios de ARIFA (PNG con fondo transparente en /public/firmas).
+ * Cada uno tiene dos sellos: el de licenciado (firma como instructor) y el de socio gerente (firma por ARIFA).
+ * Si un archivo no está, el certificado sale igual, sin la imagen.
+ */
+export const FIRMANTES: Record<InstructorId, { nombre: string; licenciado: string; socioGerente: string }> = {
+  facundo: { nombre: "Facundo G. Pedraza", licenciado: "/firmas/facundo-licenciado.png", socioGerente: "/firmas/facundo-socio-gerente.png" },
+  ariel: { nombre: "Ariel Pérez", licenciado: "/firmas/ariel-licenciado.png", socioGerente: "/firmas/ariel-socio-gerente.png" },
 };
+
+export interface CertificadoTemaConfig {
+  /** Prefijo de la numeración: MD → MD-2026-0001. */
+  prefijo?: string;
+  /** Título que va en el certificado (si está vacío, el nombre del tema). */
+  titulo?: string;
+  /** Cómo se nombra al participante: "conductor/a", "trabajador/a"… */
+  rolParticipante?: string;
+  contenidos?: string;
+  /** Texto libre: "75 minutos", "2 horas". */
+  cargaHoraria?: string;
+  modalidad?: "virtual" | "presencial";
+  lugar?: string;
+  /** Uno o los dos. Con uno: su sello de licenciado + el de socio gerente del otro. Con los dos: los dos sellos de licenciado. */
+  instructores?: InstructorId[];
+  /** Pie izquierdo: normativa (ej. "Ley 24.449 · ISO 45001"). */
+  normativa?: string;
+  /** Pie derecho: aclaración legal. */
+  aclaracion?: string;
+}
+
+export const PREFIJO_CERTIFICADO_DEFAULT = "CAP";
+
+export function formatNumeroCertificado(prefijo: string, anio: number, n: number) {
+  return `${(prefijo || PREFIJO_CERTIFICADO_DEFAULT).toUpperCase()}-${anio}-${String(n).padStart(4, "0")}`;
+}
+
+/** 35531169 → 35.531.169 (si no son solo números, lo deja como está). */
+export function formatDni(dni: string) {
+  const d = (dni || "").replace(/\D/g, "");
+  return d.length >= 7 && d.length <= 9 ? d.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : dni;
+}
 
 /** Datos que se imprimen en el certificado de aprobación (los devuelve /api/capacitaciones/certificado). */
 export interface CertificadoCapacitacion {
   codigo: string; // id del intento aprobado, sirve como código de verificación
+  numero: string; // MD-2026-0001
   nombre: string;
   apellido: string;
   dni: string;
+  /** Línea opcional después del DNI: "Licencia clase E1". */
+  datoExtra?: string;
   empresa: string;
   sede: string;
   tema: string;
   fecha: string; // ISO
-  porcentaje: number;
+  porcentaje?: number;
+  config: CertificadoTemaConfig;
 }
 export const DEFAULT_CANTIDAD_PREGUNTAS_EXAMEN = 10;
 
@@ -56,6 +99,8 @@ export interface PersonalCapacitacion {
   email?: string;
   sedeId?: string;
   sedeNombre?: string;
+  /** Va en el certificado después del DNI, ej. "Licencia clase E1". */
+  datoCertificado?: string;
   activo: boolean;
   createdAt?: any;
   updatedAt?: any;
@@ -100,6 +145,8 @@ export interface IntentoExamen {
   /** Solo en el examen previo: URLs del material del tema que la persona marcó como leído. */
   materialLeido?: string[];
   materialCompletoEn?: any;
+  /** Solo en el examen final aprobado: número del certificado (MD-2026-0001). Editable desde el panel. */
+  certificadoNumero?: string;
   iniciadoEn?: any;
   finalizadoEn?: any;
 }

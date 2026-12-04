@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase-admin";
 import { FieldValue } from "firebase-admin/firestore";
 import type { PreguntaCapacitacion } from "@/lib/capacitaciones";
-import { enviarCertificado } from "@/lib/capacitacionesServer";
+import { enviarCertificado, asignarNumeroCertificado } from "@/lib/capacitacionesServer";
 import { emailConfigurado } from "@/lib/email";
 
 function buildDetalle(preguntas: PreguntaCapacitacion[], opcionesOrden: Record<string, string[]>, respuestas: Record<string, string>) {
@@ -88,6 +88,8 @@ export async function POST(req: NextRequest) {
     // Examen final aprobado: si la persona tiene email cargado, se le manda el certificado.
     let certificado: { codigo: string; email: string; enviado: boolean; mailActivo: boolean } | undefined;
     if (intento.tipo === "posterior" && aprobado) {
+      // El número se da al aprobar, así la numeración sigue el orden de aprobación.
+      await asignarNumeroCertificado(intentoId).catch(err => console.error("No se pudo numerar el certificado:", err));
       const personaSnap = await adminDb.collection("capacitaciones_personal").doc(intento.personalId).get();
       const email: string = personaSnap.data()?.email || "";
       const enviado = email ? await enviarCertificado(intentoId, email).catch(() => false) : false;

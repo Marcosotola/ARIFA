@@ -44,10 +44,11 @@ export default function CertificadoCapacitacionPage() {
           {cert && (
             <>
               <Award size={48} color="#16a34a" style={{ marginBottom: "10px" }} />
-              <h1 style={{ fontSize: "1.4rem", fontWeight: 800, color: "var(--primary-blue)", marginBottom: "6px" }}>Certificado de aprobación</h1>
+              <h1 style={{ fontSize: "1.4rem", fontWeight: 800, color: "var(--primary-blue)", marginBottom: "6px" }}>Certificado de capacitación</h1>
+              {cert.numero && <p style={{ fontWeight: 800, color: "var(--primary-blue)", marginBottom: "10px" }}>N° {cert.numero}</p>}
               <p style={{ color: "#555", lineHeight: 1.6, marginBottom: "22px" }}>
-                <b>{cert.nombre} {cert.apellido}</b> (DNI {cert.dni}) aprobó la capacitación <b>{cert.tema}</b> el{" "}
-                {new Date(cert.fecha).toLocaleDateString("es-AR")} con {cert.porcentaje}%.
+                <b>{cert.nombre} {cert.apellido}</b> (DNI {cert.dni}) aprobó la capacitación <b>{cert.config?.titulo || cert.tema}</b> el{" "}
+                {new Date(cert.fecha).toLocaleDateString("es-AR")}.
               </p>
               <button onClick={descargar} disabled={descargando} className="btn-red" style={{ padding: "12px 24px", width: "100%" }}>
                 {descargando ? "Generando..." : "Descargar certificado (PDF)"}

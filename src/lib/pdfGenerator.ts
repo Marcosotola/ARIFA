@@ -1594,73 +1594,164 @@ export const generateObleasPDF = async (ficha: any, inscripcionMunicipal?: strin
   return res.cantidad;
 };
 
-// ── Certificado de aprobación de una capacitación (A4 apaisado) ──
+// ── Certificado de capacitación (A4 apaisado), según el modelo que armó ARIFA ──
+// Los textos propios de cada tema (título, contenidos, carga horaria, normativa…) vienen en `c.config`;
+// lo que no esté cargado simplemente no se imprime.
 export const generateCertificadoCapacitacionPDF = async (
   c: import("./capacitaciones").CertificadoCapacitacion,
 ): Promise<void> => {
-  const { FIRMANTE_CERTIFICADO_CAPACITACION: firmante } = await import("./capacitaciones");
+  const { FIRMANTES, formatDni } = await import("./capacitaciones");
   const { default: jsPDF } = await import("jspdf");
-  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-  const W = 297; const H = 210; const cx = W / 2;
-  const NAVY: [number, number, number] = [0, 34, 68];
-  const RED: [number, number, number] = [163, 31, 29];
+  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+  type RGB = [number, number, number];
+  const W = 297; const cx = W / 2;
+  const NAVY: RGB = [35, 34, 79];
+  const GOLD: RGB = [184, 144, 26];
+  const GRAY: RGB = [85, 85, 95];
+  const SOFT: RGB = [125, 125, 135];
+  const cfg = c.config || {};
 
-  // Marco
-  pdf.setDrawColor(...NAVY); pdf.setLineWidth(1.6); pdf.rect(8, 8, W - 16, H - 16);
-  pdf.setDrawColor(...RED); pdf.setLineWidth(0.5); pdf.rect(12, 12, W - 24, H - 24);
+  // Instructores: con uno, su sello de licenciado + el de socio gerente del otro (firma por ARIFA).
+  // Con los dos, los dos sellos de licenciado como instructores.
+  const instructores: import("./capacitaciones").InstructorId[] = cfg.instructores?.length ? cfg.instructores : ["facundo"];
+  const ambos = instructores.includes("facundo") && instructores.includes("ariel");
+  const izq = ambos ? "facundo" : instructores[0];
+  const der = ambos ? "ariel" : (izq === "facundo" ? "ariel" : "facundo");
 
-  const [logo, firma] = await Promise.all([
+  const [logo, firmaIzq, firmaDer] = await Promise.all([
     cargarImagen("/logos/logoFondoTransparente.svg", true),
-    cargarImagen(firmante.firma),
+    cargarImagen(FIRMANTES[izq].licenciado),
+    cargarImagen(ambos ? FIRMANTES[der].licenciado : FIRMANTES[der].socioGerente),
   ]);
+
+  // ── Barra de colores, marco y franjas doradas ──
+  const barra: RGB[] = [[37, 99, 160], [190, 45, 40], [46, 139, 71], [196, 154, 28]];
+  barra.forEach((col, i) => { pdf.setFillColor(...col); pdf.rect((W / 4) * i, 0, W / 4, 3, "F"); });
+  pdf.setFillColor(253, 252, 248); pdf.setDrawColor(...NAVY); pdf.setLineWidth(0.9);
+  pdf.roundedRect(10, 10, W - 20, 190, 2, 2, "FD");
+  pdf.setDrawColor(...GOLD); pdf.setLineWidth(0.3);
+  pdf.roundedRect(12, 12, W - 24, 186, 1, 1, "S");
+  pdf.setFillColor(...GOLD);
+  const franja = (x: number, w: number) => pdf.lines([[w, 0], [-2, 4], [-w, 0]], x + 2, 203, [1, 1], "F", true);
+  franja(20, 12); franja(34, 58);
+
   if (logo) {
-    const lh = 24; const lw = Math.min(70, lh * logo.ratio);
-    pdf.addImage(logo.dataUrl, "PNG", cx - lw / 2, 18, lw, lw / logo.ratio);
+    const lh = 29;
+    pdf.addImage(logo.dataUrl, "PNG", 20, 16, lh * logo.ratio, lh);
   }
 
-  const texto = (t: string, y: number, size: number, opts: { bold?: boolean; color?: [number, number, number] } = {}) => {
-    pdf.setFont("helvetica", opts.bold ? "bold" : "normal");
-    pdf.setFontSize(size);
-    pdf.setTextColor(...(opts.color || [60, 60, 60]));
-    const lineas = pdf.splitTextToSize(t, W - 60);
-    pdf.text(lineas, cx, y, { align: "center" });
-    return y + lineas.length * size * 0.42;
+  // ── Helpers de texto ──
+  const fuente = (size: number, bold = false, color: RGB = GRAY) => {
+    pdf.setFont("helvetica", bold ? "bold" : "normal"); pdf.setFontSize(size); pdf.setTextColor(...color);
+  };
+  const espaciado = (t: string, y: number, size: number, cs: number, color: RGB) => {
+    fuente(size, true, color);
+    const w = pdf.getTextWidth(t) + cs * (t.length - 1);
+    pdf.text(t, cx - w / 2, y, { charSpace: cs });
+  };
+  /** Línea centrada con partes en negrita. */
+  const rica = (partes: { t: string; b?: boolean; color?: RGB }[], y: number, size: number) => {
+    const anchos = partes.map(p => { fuente(size, p.b); return pdf.getTextWidth(p.t); });
+    let x = cx - anchos.reduce((a, b) => a + b, 0) / 2;
+    partes.forEach((p, i) => { fuente(size, p.b, p.color || (p.b ? NAVY : GRAY)); pdf.text(p.t, x, y); x += anchos[i]; });
+  };
+  /** Párrafo centrado; devuelve la y de la última línea. */
+  const parrafo = (t: string, y: number, size: number, ancho: number, bold = false, color: RGB = GRAY, interlineado = 0.45) => {
+    fuente(size, bold, color);
+    const lineas: string[] = pdf.splitTextToSize(t, ancho);
+    lineas.forEach((l, i) => pdf.text(l, cx, y + i * size * interlineado, { align: "center" }));
+    return y + (lineas.length - 1) * size * interlineado;
   };
 
-  const fecha = new Date(c.fecha).toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" });
-  const deDonde = [c.empresa, c.sede].filter(Boolean).join(" – ");
+  const fechaLarga = new Date(c.fecha).toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" });
 
-  let y = 56;
-  texto("CERTIFICADO DE APROBACIÓN", y, 26, { bold: true, color: NAVY });
-  pdf.setDrawColor(...RED); pdf.setLineWidth(0.8); pdf.line(cx - 25, y + 5, cx + 25, y + 5);
-  y += 18;
-  texto("ARIFA certifica que", y, 13);
-  y += 12;
-  texto(`${c.nombre} ${c.apellido}`.trim().toUpperCase(), y, 24, { bold: true, color: RED });
-  y += 9;
-  y = texto(`DNI ${c.dni}${deDonde ? `  ·  ${deDonde}` : ""}`, y, 11);
-  y += 5;
-  texto("aprobó la capacitación", y, 13);
+  // ── Número y fecha (arriba a la derecha) ──
+  fuente(9, false, SOFT); pdf.text("Certificado N°", W - 20, 21, { align: "right" });
+  fuente(12, true, NAVY); pdf.text(c.numero || "", W - 20, 27, { align: "right" });
+  fuente(9, false, SOFT); pdf.text(fechaLarga, W - 20, 32.5, { align: "right" });
+
+  // ── Cuerpo ──
+  espaciado("CERTIFICADO", 44, 38, 2.2, NAVY);
+  espaciado("DE CAPACITACIÓN", 51.5, 10.5, 1.6, GOLD);
+  parrafo("ARIFA · Seguridad contra incendios · Higiene y Seguridad Laboral certifica que", 63, 12, 240);
+
+  const nombre = `${c.nombre} ${c.apellido}`.trim();
+  let y = parrafo(nombre, 78, 30, 200, true, NAVY, 0.42);
+  fuente(30, true);
+  const anchoNombre = Math.max(...(pdf.splitTextToSize(nombre, 200) as string[]).map(l => pdf.getTextWidth(l)));
+  pdf.setDrawColor(...GOLD); pdf.setLineWidth(0.5);
+  pdf.line(cx - anchoNombre / 2 - 8, y + 4, cx + anchoNombre / 2 + 8, y + 4);
+
+  y += 11;
+  parrafo([`DNI ${formatDni(c.dni)}`, c.datoExtra].filter(Boolean).join("    ·  "), y, 11, 240);
+
+  y += 11;
+  const rol = (cfg.rolParticipante || "").trim() || "personal";
+  rica([{ t: `${rol} de ` }, { t: c.empresa || "—", b: true }, { t: ", asistió y aprobó la capacitación" }], y, 12);
+
   y += 10;
-  y = texto(c.tema, y, 18, { bold: true, color: NAVY });
-  y += 3;
-  texto(`el ${fecha}.`, y, 12);
+  y = parrafo((cfg.titulo || c.tema).toUpperCase(), y, 17, 250, true, NAVY, 0.42);
 
-  // Firma
-  const yf = 172;
-  if (firma) {
-    const fh = 20; const fw = Math.min(60, fh * firma.ratio);
-    pdf.addImage(firma.dataUrl, "PNG", cx - fw / 2, yf - fw / firma.ratio - 1, fw, fw / firma.ratio);
+  y += 9.5;
+  const modalidad = cfg.modalidad || "virtual";
+  const dictada = `${modalidad === "presencial" ? "dictada" : "realizada"} el ${fechaLarga}`
+    + (cfg.lugar?.trim() ? ` en ${cfg.lugar.trim()}` : "")
+    + `, en modalidad ${modalidad}`
+    + (cfg.cargaHoraria?.trim() ? `, con una carga horaria de ${cfg.cargaHoraria.trim()}` : "")
+    + ".";
+  y = parrafo(dictada, y, 12, 260);
+
+  if (cfg.contenidos?.trim()) {
+    // "Contenidos:" en negrita al principio de la primera línea.
+    y += 9.5;
+    const size = 9; const etiqueta = "Contenidos: ";
+    fuente(size);
+    const lineas: string[] = pdf.splitTextToSize(etiqueta + cfg.contenidos.trim(), 240);
+    lineas.slice(0, 4).forEach((l, i) => {
+      const yy = y + i * size * 0.5;
+      if (i === 0 && l.startsWith(etiqueta)) rica([{ t: "Contenidos:", b: true }, { t: l.slice(etiqueta.length - 1), color: SOFT }], yy, size);
+      else { fuente(size, false, SOFT); pdf.text(l, cx, yy, { align: "center" }); }
+    });
   }
-  pdf.setDrawColor(0); pdf.setLineWidth(0.3); pdf.line(cx - 35, yf, cx + 35, yf);
-  texto(firmante.nombre, yf + 5, 10, { bold: true, color: [0, 0, 0] });
-  texto([firmante.titulo, firmante.matricula].filter(Boolean).join(" – "), yf + 9.5, 8.5);
-  texto("ARIFA – Seguridad e Higiene Laboral", yf + 13.5, 8.5);
 
-  pdf.setFont("helvetica", "normal"); pdf.setFontSize(7); pdf.setTextColor(140);
-  pdf.text(`Código de verificación: ${c.codigo}`, 18, H - 16);
-  pdf.text("www.arifa.com.ar", W - 18, H - 16, { align: "right" });
+  // ── Firmas y empresa ──
+  const yLinea = 176.5;
+  // La firma se apoya sobre la línea (el sello queda arriba, como en el papel).
+  const firmaEn = (img: { dataUrl: string; ratio: number } | null, centro: number) => {
+    if (!img) return;
+    let h = 44; let w = h * img.ratio;
+    if (w > 84) { w = 84; h = w / img.ratio; }
+    pdf.addImage(img.dataUrl, "PNG", centro - w / 2, yLinea + 2 - h, w, h, undefined, "FAST");
+  };
+  const colIzq = 58; const colDer = 239;
+  pdf.setDrawColor(...NAVY); pdf.setLineWidth(0.25);
+  pdf.line(20, yLinea, 96, yLinea); pdf.line(200, yLinea, 277, yLinea);
+  firmaEn(firmaIzq, colIzq);
+  firmaEn(firmaDer, colDer);
+  fuente(9.5, false, GRAY); pdf.text("Instructor a cargo", colIzq, yLinea + 9.5, { align: "center" });
+  if (ambos) {
+    pdf.text("Instructor a cargo", colDer, yLinea + 9.5, { align: "center" });
+  } else {
+    fuente(9.5, true, NAVY); pdf.text("ARIFA", colDer, yLinea + 5.2, { align: "center" });
+    fuente(9.5, false, GRAY); pdf.text("Seguridad contra incendios · Higiene y Seguridad", colDer, yLinea + 9.5, { align: "center" });
+  }
 
-  const archivo = `${c.apellido}_${c.nombre}_${c.tema}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "_");
+  pdf.setDrawColor(...NAVY); pdf.setLineWidth(0.3); pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(cx - 42, 166.5, 84, 21, 2.5, 2.5, "FD");
+  espaciado("EMPRESA CONTRATANTE", 173, 7, 0.6, GOLD);
+  parrafo(c.empresa || "—", 179.5, 11.5, 78, true, NAVY);
+  if (c.sede) parrafo(c.sede, 184.5, 8, 78, false, SOFT);
+
+  // ── Pie ──
+  if (cfg.normativa?.trim()) {
+    fuente(8, false, SOFT);
+    pdf.text((pdf.splitTextToSize(cfg.normativa.trim(), 125) as string[])[0], 20, 194);
+  }
+  if (cfg.aclaracion?.trim()) {
+    fuente(7.5, false, SOFT);
+    pdf.text((pdf.splitTextToSize(cfg.aclaracion.trim(), 135) as string[])[0], W - 20, 194, { align: "right" });
+  }
+
+  const archivo = `${c.numero}_${c.apellido}_${c.nombre}`.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9-]+/g, "_");
   pdf.save(`Certificado_${archivo}.pdf`);
 };
