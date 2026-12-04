@@ -102,6 +102,11 @@ export default function AdminCapacitaciones() {
   const [empresaSeleccionada, setEmpresaSeleccionada] = useState<any | null>(null);
   const [temasAsignadosDraft, setTemasAsignadosDraft] = useState<string[]>([]);
   const [savingTemasAsignados, setSavingTemasAsignados] = useState(false);
+  // Tildar un tema no lo asigna: hay que tocar "Guardar asignación". Se avisa mientras haya diferencias.
+  const temasGuardados: string[] = empresaSeleccionada?.temasAsignados || [];
+  const asignacionSinGuardar = !!empresaSeleccionada && (
+    temasAsignadosDraft.length !== temasGuardados.length || temasAsignadosDraft.some(id => !temasGuardados.includes(id))
+  );
   const [personalRoster, setPersonalRoster] = useState<PersonalCapacitacion[]>([]);
   const [personalLoading, setPersonalLoading] = useState(false);
   const [personalModal, setPersonalModal] = useState<"create" | "edit" | null>(null);
@@ -325,6 +330,8 @@ export default function AdminCapacitaciones() {
         updatedAt: new Date().toISOString(),
       });
       setEmpresaSeleccionada((prev: any) => prev ? { ...prev, temasAsignados: temasAsignadosDraft } : prev);
+      // También en la lista del buscador: si no, al volver a elegir la empresa se ve la asignación vieja.
+      setClientesBusqueda(prev => prev.map(c => c.id === empresaSeleccionada.id ? { ...c, temasAsignados: temasAsignadosDraft } : c));
       showToast("Temas asignados actualizados", "success");
     } catch { showToast("Error al guardar. Intentá de nuevo.", "error"); }
     finally { setSavingTemasAsignados(false); }
@@ -819,9 +826,16 @@ export default function AdminCapacitaciones() {
                         <span style={{ color: "#999", fontSize: "0.85rem" }}>No hay temas activos para asignar.</span>
                       )}
                     </div>
-                    <button onClick={handleSaveTemasAsignados} disabled={savingTemasAsignados} className="btn-red" style={{ padding: "10px 20px" }}>
-                      {savingTemasAsignados ? "Guardando..." : "Guardar asignación"}
-                    </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                      <button onClick={handleSaveTemasAsignados} disabled={savingTemasAsignados} className="btn-red" style={{ padding: "10px 20px" }}>
+                        {savingTemasAsignados ? "Guardando..." : "Guardar asignación"}
+                      </button>
+                      {asignacionSinGuardar && (
+                        <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#b45309", background: "#fffbeb", border: "1px solid #fde68a", padding: "6px 10px", borderRadius: "8px" }}>
+                          Cambios sin guardar: hasta que no guardes, el personal no ve estos temas.
+                        </span>
+                      )}
+                    </div>
                   </>
                 ) : (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
